@@ -18,23 +18,6 @@ export function Step1Design({ state, updateState, onNext }: Props) {
   const [progress, setProgress] = useState(0);
   const [estimatedDuration, setEstimatedDuration] = useState(0);
 
-  const generatePlaceholder = () => {
-    const placeholder = {
-      type: 'doc',
-      content: [
-        {
-          type: 'paragraph',
-          content: [{ type: 'text', text: 'It is a period of civil war. Rebel spaceships, striking from a hidden base, have won their first victory against the evil Galactic Empire.' }]
-        },
-        {
-          type: 'paragraph',
-          content: [{ type: 'text', text: "During the battle, Rebel spies managed to steal secret plans to the Empire's ultimate weapon, the DEATH STAR, an armored space station with enough power to destroy an entire planet." }]
-        }
-      ]
-    };
-    updateState({ content: placeholder });
-  };
-
   // Initialize engine
   useEffect(() => {
     if (canvasRef.current && !engineRef.current) {
@@ -108,15 +91,7 @@ export function Step1Design({ state, updateState, onNext }: Props) {
                 <Type className="w-6 h-6" />
                 Design Setup
               </h2>
-              {!state.content?.content?.length && (
-                <button
-                  onClick={generatePlaceholder}
-                  className="flex items-center gap-1.5 text-xs text-yellow-500 hover:text-yellow-400 transition-colors bg-yellow-500/10 hover:bg-yellow-500/20 px-3 py-1.5 rounded-lg border border-yellow-500/20"
-                >
-                  <Wand2 className="w-3.5 h-3.5" />
-                  <span>Auto-fill Story</span>
-                </button>
-              )}
+
             </div>
 
             <div className="space-y-4">
@@ -127,7 +102,7 @@ export function Step1Design({ state, updateState, onNext }: Props) {
                   value={state.title}
                   onChange={(e) => updateState({ title: e.target.value })}
                   className="w-full bg-black/30 border border-white/10 rounded-lg p-3 text-white focus:outline-none focus:ring-2 focus:ring-yellow-500/50 transition-all font-orbitron"
-                  placeholder="EPISODE IV..."
+                  placeholder="Enter your title..."
                 />
               </div>
 

@@ -18,7 +18,19 @@ export default function Home() {
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
-        setState({ ...defaultState, ...parsed, audioFile: null });
+        // Discard only the untouched starter saved by older versions; retain user stories.
+        const legacyStory = {
+          type: 'doc',
+          content: [
+            { type: 'paragraph', content: [{ type: 'text', text: 'It is a period of civil war.' }] },
+            { type: 'paragraph', content: [{ type: 'text', text: 'Rebel spaceships, striking from a hidden base, have won their first victory against the evil Galactic Empire.' }] },
+          ],
+        };
+        const isLegacyStarter = parsed.title === 'EPISODE IV\nA NEW HOPE'
+          && !parsed.text && JSON.stringify(parsed.content) === JSON.stringify(legacyStory);
+        setState({ ...defaultState, ...parsed, ...(isLegacyStarter ? {
+          title: '', text: '', content: defaultState.content,
+        } : {}), audioFile: null });
       } catch (e) {
         console.error('Failed to load state', e);
       }

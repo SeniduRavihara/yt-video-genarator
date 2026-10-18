@@ -1,7 +1,14 @@
+import type { JSONContent } from '@tiptap/react';
+
+const getFontString = (size: number, family: string, bold = false, italic = false) => {
+  const cleanFamily = family.split(',')[0].replace(/['"]/g, '').trim();
+  return `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${size}px "${cleanFamily}", sans-serif`;
+};
+
 export interface EngineConfig {
   title: string;
   text: string;
-  content?: any; // Tiptap JSON
+  content?: JSONContent; // Tiptap JSON
   speed: number;
   resolution: '720p' | '1080p';
   fontTitle: string;
@@ -32,8 +39,7 @@ interface RenderNode {
 export class ScrollingTextEngine {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
-  offscreenCanvas: OffscreenCanvas | HTMLCanvasElement;
-  offscreenCtx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
+  private renderNodes: RenderNode[] = [];
   config: EngineConfig;
   isPlaying: boolean = false;
   yOffset: number = 0;
@@ -45,11 +51,6 @@ export class ScrollingTextEngine {
   isReady: boolean = false;
   private imageCache: Map<string, HTMLImageElement> = new Map();
   private readyPromise: Promise<void> | null = null;
-  private worker: Worker | null = null;
-  public isRecordingMode: boolean = false;
-  private frameCount: number = 0;
-  private readonly FPS = 60;
-  private readonly FRAME_TIME = 1000 / 60;
 
   constructor(canvas: HTMLCanvasElement, config: EngineConfig) {
     this.canvas = canvas;
@@ -61,51 +62,10 @@ export class ScrollingTextEngine {
     this.canvas.width = width;
     this.canvas.height = initialHeight;
 
-    if (typeof OffscreenCanvas !== 'undefined') {
-      this.offscreenCanvas = new OffscreenCanvas(width, initialHeight);
-    } else {
-      this.offscreenCanvas = document.createElement('canvas');
-      this.offscreenCanvas.width = width;
-      this.offscreenCanvas.height = initialHeight;
-    }
-    this.offscreenCtx = this.offscreenCanvas.getContext('2d') as any;
-
-    this.initWorker();
-    
     // Initial setup
     this.yOffset = initialHeight; 
     this.readyPromise = this.preRender();
-    
-    if (typeof document !== 'undefined' && document.fonts) {
-      document.fonts.ready.then(() => {
-        this.readyPromise = this.preRender();
-      });
-    }
-  }
 
-  private initWorker() {
-    if (typeof Worker !== 'undefined') {
-      const blob = new Blob([`
-        let timer = null;
-        self.onmessage = (e) => {
-          if (e.data.type === 'start') {
-            if (timer) clearInterval(timer);
-            timer = setInterval(() => {
-              self.postMessage({ type: 'tick' });
-            }, 1000 / 60);
-          } else if (e.data.type === 'stop') {
-            if (timer) clearInterval(timer);
-            timer = null;
-          }
-        };
-      `], { type: 'application/javascript' });
-      this.worker = new Worker(URL.createObjectURL(blob));
-      this.worker.onmessage = () => {
-        if (this.isPlaying && this.isRecordingMode) {
-          this.draw(performance.now());
-        }
-      };
-    }
   }
 
   waitUntilReady() {
@@ -123,7 +83,7 @@ export class ScrollingTextEngine {
     // Ensure we have a valid measurement context
     // We use a temporary canvas for measurements to avoid issues with height reset
     const measureCanvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(width, 100) : document.createElement('canvas');
-    if (!(measureCanvas instanceof OffscreenCanvas)) measureCanvas.width = width;
+    measureCanvas.width = width;
     const measureCtx = measureCanvas.getContext('2d')!;
     measureCtx.textBaseline = 'top';
 
@@ -132,11 +92,6 @@ export class ScrollingTextEngine {
       await document.fonts.ready;
     }
 
-    const getFontString = (size: number, family: string, bold = false, italic = false) => {
-      // Clean family name - remove any trailing fallback strings if present to avoid nesting
-      const cleanFamily = family.split(',')[0].replace(/['"]/g, '').trim();
-      return `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${size}px "${cleanFamily}", sans-serif`;
-    };
 
     // Draw Title
     if (this.config.title) {
@@ -189,7 +144,7 @@ export class ScrollingTextEngine {
           currentY += this.config.contentFontSize * 0.6;
         } else if (node.type === 'image') {
           try {
-            const img = await this.loadImage(node.attrs.src);
+            const img = await this.loadImage(String(node.attrs?.src || ''));
             const aspect = img.height / img.width;
             const imgWidth = Math.min(maxWidth, img.width);
             const imgHeight = imgWidth * aspect;
@@ -202,15 +157,15 @@ export class ScrollingTextEngine {
               height: imgHeight
             });
             currentY += imgHeight + 40;
-          } catch (e) {
-            console.error('Image load fail:', node.attrs.src);
+          } catch {
+            console.error('Image load fail:', String(node.attrs?.src || ''));
           }
         } else if (node.type === 'heading') {
-          const scale = node.attrs.level === 1 ? 1.6 : 1.3;
+          const scale = node.attrs?.level === 1 ? 1.6 : 1.3;
           const hSize = Math.round(this.config.contentFontSize * scale);
           const hFont = getFontString(hSize, this.config.fontContent, true);
           measureCtx.font = hFont;
-          const hText = node.content?.map((c: any) => c.text).join('') || '';
+          const hText = node.content?.map((c) => c.text).join('') || '';
           const hLines = this.simpleWrap(hText, maxWidth, measureCtx);
           hLines.forEach(line => {
             renderNodes.push({
@@ -249,44 +204,27 @@ export class ScrollingTextEngine {
     }
 
     this.totalHeight = currentY + 20;
-    this.offscreenCanvas.height = Math.max(1, this.totalHeight);
+    this.renderNodes = renderNodes;
 
-    // Context is clean after resize
-    const ctx = this.offscreenCtx;
-    ctx.fillStyle = this.config.bgColor;
-    ctx.fillRect(0, 0, width, this.offscreenCanvas.height);
-    ctx.textBaseline = 'top';
-
-    for (const node of renderNodes) {
-      if (node.type === 'text') {
-        ctx.font = getFontString(node.fontSize || this.config.contentFontSize, node.font || this.config.fontContent, node.bold, node.italic);
-        ctx.textAlign = node.align || 'left';
-        ctx.fillStyle = node.color || this.config.contentColor;
-        ctx.fillText(node.content || '', node.x, node.y);
-      } else if (node.type === 'image' && node.image) {
-        ctx.drawImage(node.image, node.x, node.y, node.width || 0, node.height || 0);
-      }
-    }
-    
     this.isReady = true;
     this.drawFrame();
   }
 
-  private wrapRichText(node: any, maxWidth: number, ctx: any): { text: string; bold: boolean; italic: boolean; width: number }[][] {
+  private wrapRichText(node: JSONContent, maxWidth: number, ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D): { text: string; bold: boolean; italic: boolean; width: number }[][] {
     if (!node.content) return [];
     const lines: { text: string; bold: boolean; italic: boolean; width: number }[][] = [];
     let currentLine: { text: string; bold: boolean; italic: boolean; width: number }[] = [];
     let currentLineWidth = 0;
 
-    node.content.forEach((part: any) => {
+    node.content.forEach((part) => {
       if (part.type !== 'text') return;
-      const bold = part.marks?.some((m: any) => m.type === 'bold') || false;
-      const italic = part.marks?.some((m: any) => m.type === 'italic') || false;
+      const bold = part.marks?.some((m) => m.type === 'bold') || false;
+      const italic = part.marks?.some((m) => m.type === 'italic') || false;
       
       const segmentFont = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${this.config.contentFontSize}px "${this.config.fontContent.split(',')[0].replace(/['"]/g, '').trim()}", sans-serif`;
       ctx.font = segmentFont;
       
-      const segments = part.text.split(/(\s+)/); 
+      const segments = (part.text || '').split(/(\s+)/);
       segments.forEach((segment: string) => {
         if (!segment) return;
         const width = ctx.measureText(segment).width;
@@ -312,7 +250,7 @@ export class ScrollingTextEngine {
     return lines;
   }
 
-  private simpleWrap(text: string, maxWidth: number, ctx: any): string[] {
+  private simpleWrap(text: string, maxWidth: number, ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D): string[] {
     const lines: string[] = [];
     text.split('\n').forEach(p => {
       const words = p.split(/(\s+)/);
@@ -345,28 +283,67 @@ export class ScrollingTextEngine {
     });
   }
 
+  private paintRegion(ctx: CanvasRenderingContext2D, top: number, height: number) {
+    ctx.fillStyle = this.config.bgColor;
+    ctx.fillRect(0, 0, this.canvas.width, height);
+    ctx.textBaseline = 'top';
+    for (const node of this.renderNodes) {
+      const nodeHeight = node.height || (node.fontSize || this.config.contentFontSize) * 2;
+      if (node.y + nodeHeight < top || node.y > top + height) continue;
+      if (node.type === 'text') {
+        ctx.font = getFontString(node.fontSize || this.config.contentFontSize, node.font || this.config.fontContent, node.bold, node.italic);
+        ctx.textAlign = node.align || 'left';
+        ctx.fillStyle = node.color || this.config.contentColor;
+        ctx.fillText(node.content || '', node.x, node.y - top);
+      } else if (node.type === 'image' && node.image) {
+        ctx.drawImage(node.image, node.x, node.y - top, node.width || 0, node.height || 0);
+      }
+    }
+  }
+
   drawFrame() {
-    this.ctx.fillStyle = this.config.bgColor;
-    this.ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    
-    // Flat drawing (no perspective)
-    this.ctx.drawImage(
-      this.offscreenCanvas,
-      0, 0, this.offscreenCanvas.width, this.offscreenCanvas.height,
-      0, this.yOffset, this.canvas.width, this.offscreenCanvas.height
-    );
+    this.paintRegion(this.ctx, -this.yOffset, this.canvas.height);
+  }
+
+  // Render bounded strips once. FFmpeg animates their crop without playing the preview.
+  async prepareExport(signal: AbortSignal, onProgress: (value: number) => void) {
+    await this.waitUntilReady();
+    const fps = 30;
+    const speed = this.config.speed * 100;
+    if (!Number.isFinite(speed) || speed <= 0 || speed > 1000) throw new Error('Choose a scroll speed between 0 and 10.');
+    const totalFrames = Math.ceil(this.getDuration() * fps);
+    const framesPerStrip = Math.max(1, Math.floor(4096 / speed * fps));
+    if (totalFrames > fps * 60 * 180) throw new Error('Exports are limited to three hours. Increase the scroll speed or shorten the story.');
+    if (Math.ceil(totalFrames / framesPerStrip) > 512) throw new Error('This story exceeds the 512-section export limit.');
+    const strips: { frames: number; offset: number; height: number }[] = [];
+    const form = new FormData();
+    const canvas = document.createElement('canvas');
+    canvas.width = this.canvas.width;
+    for (let frame = 0; frame < totalFrames; frame += framesPerStrip) {
+      signal.throwIfAborted();
+      const frames = Math.min(framesPerStrip, totalFrames - frame);
+      const top = frame / fps * speed - this.canvas.height;
+      const origin = Math.floor(top);
+      const offset = top - origin;
+      canvas.height = this.canvas.height + Math.ceil(frames / fps * speed) + 2;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Could not prepare video artwork.');
+      this.paintRegion(ctx, origin, canvas.height);
+      const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(
+        value => value ? resolve(value) : reject(new Error('Could not export artwork. Check image access permissions.')), 'image/png'));
+      form.append('strip', blob, `strip-${strips.length}.png`);
+      strips.push({ frames, offset, height: canvas.height });
+      onProgress(Math.min(100, Math.round((frame + frames) / totalFrames * 100)));
+    }
+    canvas.width = canvas.height = 1;
+    form.append('config', JSON.stringify({ width: this.canvas.width, height: this.canvas.height, fps, speed, strips }));
+    return form;
   }
 
   renderAnimationFrame(time: number) {
     if (!this.lastTime) this.lastTime = time;
     
-    let deltaTime: number;
-    if (this.isRecordingMode) {
-      deltaTime = this.FRAME_TIME;
-      this.frameCount++;
-    } else {
-      deltaTime = time - this.lastTime;
-    }
+    const deltaTime = time - this.lastTime;
     this.lastTime = time;
 
     if (this.isPlaying) {
@@ -393,17 +370,8 @@ export class ScrollingTextEngine {
   draw(time: number) {
     this.renderAnimationFrame(time);
 
-    if (this.isPlaying && !this.isRecordingMode) {
+    if (this.isPlaying) {
       this.animationFrameId = requestAnimationFrame((t) => this.draw(t));
-    }
-  }
-
-  setRecordingMode(enabled: boolean) {
-    this.isRecordingMode = enabled;
-    if (enabled) {
-      this.frameCount = 0;
-      this.pause();
-      this.play();
     }
   }
 
@@ -412,27 +380,20 @@ export class ScrollingTextEngine {
       this.isPlaying = true;
       this.lastTime = performance.now();
       
-      if (this.isRecordingMode) {
-        this.worker?.postMessage({ type: 'start' });
-      } else {
-        this.draw(this.lastTime);
-      }
+      this.draw(this.lastTime);
     }
   }
 
   pause() {
     this.isPlaying = false;
     cancelAnimationFrame(this.animationFrameId);
-    this.worker?.postMessage({ type: 'stop' });
   }
 
   reset() {
     this.isPlaying = false;
     cancelAnimationFrame(this.animationFrameId);
-    this.worker?.postMessage({ type: 'stop' });
     this.yOffset = this.canvas.height;
     this.lastTime = 0;
-    this.frameCount = 0;
     this.drawFrame();
   }
 
@@ -460,12 +421,7 @@ export class ScrollingTextEngine {
       this.canvas.width = width;
       this.canvas.height = height;
 
-      if (typeof OffscreenCanvas !== 'undefined') {
-        this.offscreenCanvas = new OffscreenCanvas(width, this.totalHeight || height);
-      } else {
-        this.offscreenCanvas.width = width;
-      }
-      this.offscreenCtx = this.offscreenCanvas.getContext('2d') as any;
+
     }
 
     this.readyPromise = this.preRender();
@@ -474,6 +430,5 @@ export class ScrollingTextEngine {
 
   destroy() {
     this.pause();
-    this.worker?.terminate();
   }
 }

@@ -15,20 +15,11 @@ export interface AppState {
 }
 
 export const defaultState: AppState = {
-  title: 'EPISODE IV\nA NEW HOPE',
-  text: '', 
+  title: '',
+  text: '',
   content: {
     type: 'doc',
-    content: [
-      {
-        type: 'paragraph',
-        content: [{ type: 'text', text: 'It is a period of civil war.' }]
-      },
-      {
-        type: 'paragraph',
-        content: [{ type: 'text', text: 'Rebel spaceships, striking from a hidden base, have won their first victory against the evil Galactic Empire.' }]
-      }
-    ]
+    content: [{ type: 'paragraph' }],
   },
   speed: 1.5,
   resolution: '720p',
