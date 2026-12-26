@@ -1,0 +1,9 @@
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="videos/" />
+        <exclude domain="sharedpref" path="export.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" path="export.xml" />
+    </device-transfer>
+</data-extraction-rules>

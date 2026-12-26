@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Cinematic Scroll</string>
+    <color name="launcher_background">#17191F</color>
+    <style name="Theme.CinematicScroll" parent="android:Theme.Material.NoActionBar" />
+</resources>
