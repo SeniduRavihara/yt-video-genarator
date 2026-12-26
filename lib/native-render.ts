@@ -159,7 +159,7 @@ export async function renderVideo(config: RenderConfig, images: File[], audio: F
     if (audio) {
       const audioPath = join(directory, 'voice');
       await writeFile(audioPath, Buffer.from(await audio.arrayBuffer()));
-      args.push('-i', audioPath, '-map', '0:v:0', '-map', '1:a:0', '-af', 'apad', '-c:a', 'aac', '-b:a', '192k');
+      args.push('-stream_loop', '-1', '-i', audioPath, '-map', '0:v:0', '-map', '1:a:0', '-af', 'apad', '-c:a', 'aac', '-b:a', '192k');
     }
     args.push('-c:v', 'copy', '-t', String(totalFrames / config.fps), '-movflags', '+faststart', join(directory, 'video.mp4'));
     await runFFmpeg(args, signal, () => {});

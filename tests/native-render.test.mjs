@@ -1,7 +1,7 @@
 // Run with Node 22.18+ and native ffmpeg/ffprobe on PATH.
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -28,7 +28,7 @@ async function fixtures() {
   return { dir, files, audio };
 }
 
-test('native MP4 has exact duration, continuous strip seams, and padded voice', async t => {
+test('native MP4 has exact duration, continuous strip seams, and looped voice', async t => {
   const { dir, files, audio } = await fixtures();
   let id;
   const events = [];
@@ -51,6 +51,10 @@ test('native MP4 has exact duration, continuous strip seams, and padded voice', 
     assert.equal(a.codec_name, 'aac');
     assert.ok(Math.abs(Number(probe.format.duration) - 3) < 0.05);
     assert.ok(Number(a.duration) >= 2.99);
+    // Fixture audio is 1s long; verify it loops through second 2 (not padded silence)
+    const volLog = spawnSync('ffmpeg', ['-ss', '2.0', '-t', '0.5', '-i', video, '-af', 'volumedetect', '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
+    const match = volLog.match(/mean_volume:\s*(-?[\d.]+)\s*dB/);
+    assert.ok(match && Number(match[1]) > -50, `Audio did not loop beyond 1s: ${volLog}`);
     const pixels = execFileSync('ffmpeg', ['-v', 'error', '-i', video, '-vf', "select='eq(n,44)+eq(n,45)',scale=720:1280,format=gray", '-fps_mode', 'passthrough', '-f', 'rawvideo', 'pipe:1'], { maxBuffer: 4 * 1024 * 1024 });
     const tops = [0, 1].map(frame => {
       for (let y = 0; y < 1280; y++) if (pixels[frame * 720 * 1280 + y * 720 + 360] > 200) return y;

@@ -22,6 +22,7 @@ export function Step3Preview({ state, onBack }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<ScrollingTextEngine | null>(null);
   const exportAbort = useRef<AbortController | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [exportedBlob, setExportedBlob] = useState<Blob | null>(null);
   const [progress, setProgress] = useState(0);
@@ -44,14 +45,37 @@ export function Step3Preview({ state, onBack }: Props) {
 
 
   useEffect(() => {
+    if (state.audioFile) {
+      const url = URL.createObjectURL(state.audioFile);
+      const audio = new Audio(url);
+      audio.loop = true;
+      audioRef.current = audio;
+      return () => {
+        audio.pause();
+        audioRef.current = null;
+        URL.revokeObjectURL(url);
+      };
+    } else {
+      audioRef.current = null;
+    }
+  }, [state.audioFile]);
+
+  useEffect(() => {
     if (!canvasRef.current) return;
     const engine = new ScrollingTextEngine(canvasRef.current, state);
     engineRef.current = engine;
     engine.onProgress = p => setProgress(Math.round(p * 100));
-    engine.onComplete = () => setIsPlaying(false);
+    engine.onComplete = () => {
+      setIsPlaying(false);
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.currentTime = 0;
+      }
+    };
     return () => {
       exportAbort.current?.abort();
       engine.destroy();
+      audioRef.current?.pause();
     };
   }, [state]);
 
@@ -59,8 +83,16 @@ export function Step3Preview({ state, onBack }: Props) {
     if (engineRef.current) {
       if (isPlaying) {
         engineRef.current.pause();
+        audioRef.current?.pause();
       } else {
         engineRef.current.play();
+        if (audioRef.current && audioRef.current.duration) {
+          const totalDuration = engineRef.current.getDuration();
+          if (totalDuration > 0) {
+            audioRef.current.currentTime = ((progress / 100) * totalDuration) % audioRef.current.duration;
+          }
+          audioRef.current.play().catch(() => {});
+        }
       }
       setIsPlaying(!isPlaying);
     }
@@ -69,6 +101,10 @@ export function Step3Preview({ state, onBack }: Props) {
   const reset = () => {
     if (engineRef.current) {
       engineRef.current.reset();
+      if (audioRef.current) {
+        audioRef.current.pause();
+        audioRef.current.currentTime = 0;
+      }
       setIsPlaying(false);
       setProgress(0);
     }
@@ -84,6 +120,7 @@ export function Step3Preview({ state, onBack }: Props) {
     setElapsedMs(0);
     setEstimatedRenderEndMs(null);
     engine.pause();
+    audioRef.current?.pause();
     setIsPlaying(false);
     setIsExporting(true);
     setExportedBlob(null);
@@ -204,9 +241,16 @@ export function Step3Preview({ state, onBack }: Props) {
                       onChange={(e) => {
                         const p = parseFloat(e.target.value);
                         engineRef.current?.pause();
+                        audioRef.current?.pause();
                         setIsPlaying(false);
                         engineRef.current?.setProgress(p);
                         setProgress(Math.round(p * 100));
+                        if (audioRef.current && audioRef.current.duration) {
+                          const totalDuration = engineRef.current?.getDuration() || 0;
+                          if (totalDuration > 0) {
+                            audioRef.current.currentTime = (p * totalDuration) % audioRef.current.duration;
+                          }
+                        }
                       }}
                       className="flex-1 accent-yellow-400 h-1.5 cursor-pointer"
                     />
@@ -357,7 +401,7 @@ export function Step3Preview({ state, onBack }: Props) {
                 <span className="text-white font-medium">30 FPS</span>
               </div>
             </div>
-            {state.audioFile && <p className="text-xs text-gray-500">Audio follows the story duration. Shorter audio ends in silence; longer audio is trimmed.</p>}
+            {state.audioFile && <p className="text-xs text-gray-500">Audio follows the story duration. Shorter audio loops until the video ends; longer audio is trimmed.</p>}
           </div>
         </div>
       </div>
